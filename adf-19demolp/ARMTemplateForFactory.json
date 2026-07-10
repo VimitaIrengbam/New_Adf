@@ -1,0 +1,732 @@
+{
+	"$schema": "http://schema.management.azure.com/schemas/2015-01-01/deploymentTemplate.json#",
+	"contentVersion": "1.0.0.0",
+	"parameters": {
+		"factoryName": {
+			"type": "string",
+			"metadata": "Data Factory name",
+			"defaultValue": "adf-19demolp"
+		},
+		"ls_adls_properties_typeProperties_url": {
+			"type": "string",
+			"defaultValue": "https://storageaccount19demolp.dfs.core.windows.net/"
+		},
+		"ls_azuresql_demo_properties_typeProperties_server": {
+			"type": "string",
+			"defaultValue": "dbserver-demolp.database.windows.net"
+		},
+		"ls_azuresql_demo_properties_typeProperties_database": {
+			"type": "string",
+			"defaultValue": "sqldb-demolp"
+		},
+		"ls_azuresql_demo_properties_typeProperties_userName": {
+			"type": "string",
+			"defaultValue": "demo-lp"
+		},
+		"ls_kv_rcm_properties_typeProperties_baseUrl": {
+			"type": "string",
+			"defaultValue": "https://demolp-kv.vault.azure.net/"
+		}
+	},
+	"variables": {
+		"factoryId": "[concat('Microsoft.DataFactory/factories/', parameters('factoryName'))]"
+	},
+	"resources": [
+		{
+			"name": "[concat(parameters('factoryName'), '/pl_metadata_ingestion')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"activities": [
+					{
+						"name": "pipeline_config",
+						"type": "Lookup",
+						"dependsOn": [],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "Select * from pipeline_config where is_active=1 ORDER BY config_id",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_azuresql",
+								"type": "DatasetReference",
+								"parameters": {
+									"table_name": "pipeline_config"
+								}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "loop",
+						"type": "ForEach",
+						"dependsOn": [
+							{
+								"activity": "pipeline_config",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"userProperties": [],
+						"typeProperties": {
+							"items": {
+								"value": "@activity('pipeline_config').output.value",
+								"type": "Expression"
+							},
+							"activities": [
+								{
+									"name": "If Condition",
+									"type": "IfCondition",
+									"dependsOn": [],
+									"userProperties": [],
+									"typeProperties": {
+										"expression": {
+											"value": "@equals(item().loadtype,'full_load' )",
+											"type": "Expression"
+										},
+										"ifFalseActivities": [
+											{
+												"name": "copy_incremental_load",
+												"type": "Copy",
+												"dependsOn": [],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"source": {
+														"type": "AzureSqlSource",
+														"sqlReaderQuery": {
+															"value": "@concat(\n'SELECT * FROM ',\ntoLower(item().tablename),\n' WHERE ',\nitem().watermark_column,\n' > ',\n'''',\nitem().watermark_value,\n''''\n)\n\n",
+															"type": "Expression"
+														},
+														"queryTimeout": "02:00:00",
+														"partitionOption": "None"
+													},
+													"sink": {
+														"type": "ParquetSink",
+														"storeSettings": {
+															"type": "AzureBlobFSWriteSettings"
+														},
+														"formatSettings": {
+															"type": "ParquetWriteSettings"
+														}
+													},
+													"enableStaging": false,
+													"translator": {
+														"type": "TabularTranslator",
+														"typeConversion": true,
+														"typeConversionSettings": {
+															"allowDataTruncation": true,
+															"treatBooleanAsNumber": false
+														}
+													}
+												},
+												"inputs": [
+													{
+														"referenceName": "ds_azuresql",
+														"type": "DatasetReference",
+														"parameters": {
+															"table_name": {
+																"value": "@toLower(item().tablename)",
+																"type": "Expression"
+															}
+														}
+													}
+												],
+												"outputs": [
+													{
+														"referenceName": "ds_parquet",
+														"type": "DatasetReference",
+														"parameters": {
+															"FolderPath": {
+																"value": "@item().targetpath",
+																"type": "Expression"
+															}
+														}
+													}
+												]
+											},
+											{
+												"name": "capture_watermark",
+												"type": "Lookup",
+												"dependsOn": [
+													{
+														"activity": "copy_incremental_load",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"source": {
+														"type": "AzureSqlSource",
+														"sqlReaderQuery": {
+															"value": "@concat(\n'SELECT MAX(',\nitem().watermark_column,\n') AS max_watermark FROM ',\ntoLower(item().tablename)\n)",
+															"type": "Expression"
+														},
+														"queryTimeout": "02:00:00",
+														"partitionOption": "None"
+													},
+													"dataset": {
+														"referenceName": "ds_azuresql",
+														"type": "DatasetReference",
+														"parameters": {
+															"table_name": {
+																"value": "@toLower(item().tablename)",
+																"type": "Expression"
+															}
+														}
+													},
+													"firstRowOnly": true
+												}
+											},
+											{
+												"name": "update_pipeline_config",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "capture_watermark",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": {
+														"value": "sp_update_watermark",
+														"type": "Expression"
+													},
+													"storedProcedureParameters": {
+														"config_id": {
+															"value": {
+																"value": "@item().config_id",
+																"type": "Expression"
+															},
+															"type": "Int16"
+														},
+														"watermark": {
+															"value": {
+																"value": "@activity('capture_watermark').output.firstRow.max_watermark",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "ls_azuresql_demo",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "insert_audit_log_incremental_load",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "update_pipeline_config",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[sp_insert_audit_log]",
+													"storedProcedureParameters": {
+														"config_id": {
+															"value": {
+																"value": "@item().config_id",
+																"type": "Expression"
+															},
+															"type": "Int16"
+														},
+														"pipeline_name": {
+															"value": {
+																"value": "@pipeline().Pipeline",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"database_name": {
+															"value": {
+																"value": "@item().database",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"datasource": {
+															"value": {
+																"value": "@item().datasource",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"tablename": {
+															"value": {
+																"value": "@toLower(item().tablename)",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"loadtype": {
+															"value": {
+																"value": "@item().loadtype",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"targetpath": {
+															"value": {
+																"value": "@item().targetpath",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"load_start_time": {
+															"value": {
+																"value": "@utcNow()",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"load_end_time": {
+															"value": {
+																"value": "@utcNow()",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"rows_read": {
+															"value": {
+																"value": "@activity('copy_incremental_load').output.rowsRead",
+																"type": "Expression"
+															},
+															"type": "Int64"
+														},
+														"rows_written": {
+															"value": {
+																"value": "@activity('copy_incremental_load').output.rowsCopied",
+																"type": "Expression"
+															},
+															"type": "Int64"
+														},
+														"watermark_old": {
+															"value": {
+																"value": "@item().watermark_value",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"watermark_new": {
+															"value": {
+																"value": "@activity('capture_watermark').output.firstRow.max_watermark",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"status": {
+															"value": {
+																"value": "@activity('copy_incremental_load').status",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"error_message": {
+															"value": {
+																"value": "@if(\n    equals(activity('copy_incremental_load').status,'Succeeded'),\n    null,\n    activity('copy_incremental_load').error.message\n)",
+																"type": "Expression"
+															},
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "ls_azuresql_demo",
+													"type": "LinkedServiceReference"
+												}
+											}
+										],
+										"ifTrueActivities": [
+											{
+												"name": "copy_full_load",
+												"type": "Copy",
+												"dependsOn": [],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"source": {
+														"type": "AzureSqlSource",
+														"queryTimeout": "02:00:00",
+														"partitionOption": "None"
+													},
+													"sink": {
+														"type": "ParquetSink",
+														"storeSettings": {
+															"type": "AzureBlobFSWriteSettings"
+														},
+														"formatSettings": {
+															"type": "ParquetWriteSettings"
+														}
+													},
+													"enableStaging": false,
+													"translator": {
+														"type": "TabularTranslator",
+														"typeConversion": true,
+														"typeConversionSettings": {
+															"allowDataTruncation": true,
+															"treatBooleanAsNumber": false
+														}
+													}
+												},
+												"inputs": [
+													{
+														"referenceName": "ds_azuresql",
+														"type": "DatasetReference",
+														"parameters": {
+															"table_name": {
+																"value": "@toLower(item().tablename)",
+																"type": "Expression"
+															}
+														}
+													}
+												],
+												"outputs": [
+													{
+														"referenceName": "ds_parquet",
+														"type": "DatasetReference",
+														"parameters": {
+															"FolderPath": {
+																"value": "@item().targetpath",
+																"type": "Expression"
+															}
+														}
+													}
+												]
+											},
+											{
+												"name": "insert_audit_log_full_load",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "copy_full_load",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[sp_insert_audit_log]",
+													"storedProcedureParameters": {
+														"config_id": {
+															"value": {
+																"value": "@item().config_id",
+																"type": "Expression"
+															},
+															"type": "Int16"
+														},
+														"pipeline_name": {
+															"value": {
+																"value": "@pipeline().Pipeline",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"database_name": {
+															"value": {
+																"value": "@item().database",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"datasource": {
+															"value": {
+																"value": "@item().datasource",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"tablename": {
+															"value": {
+																"value": "@toLower(item().tablename)",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"loadtype": {
+															"value": {
+																"value": "@item().loadtype",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"targetpath": {
+															"value": {
+																"value": "@item().targetpath",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"load_start_time": {
+															"value": {
+																"value": "@utcNow()",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"load_end_time": {
+															"value": {
+																"value": "@utcNow()",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"rows_read": {
+															"value": {
+																"value": "@activity('copy_full_load').output.rowsRead\n\n\n",
+																"type": "Expression"
+															},
+															"type": "Int64"
+														},
+														"rows_written": {
+															"value": {
+																"value": "@activity('copy_full_load').output.rowsCopied",
+																"type": "Expression"
+															},
+															"type": "Int64"
+														},
+														"watermark_old": {
+															"value": {
+																"value": "@item().watermark_value",
+																"type": "Expression"
+															},
+															"type": "Datetime"
+														},
+														"watermark_new": {
+															"value": null,
+															"type": "Datetime"
+														},
+														"status": {
+															"value": {
+																"value": "@activity('copy_full_load').status",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"error_message": {
+															"value": {
+																"value": "@if(\n    equals(activity('copy_full_load').status,'Succeeded'),\n    null,\n    activity('copy_full_load').error.message\n)",
+																"type": "Expression"
+															},
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "ls_azuresql_demo",
+													"type": "LinkedServiceReference"
+												}
+											}
+										]
+									}
+								}
+							]
+						}
+					}
+				],
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-07-04T11:16:50Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/datasets/ds_azuresql')]",
+				"[concat(variables('factoryId'), '/datasets/ds_parquet')]",
+				"[concat(variables('factoryId'), '/linkedServices/ls_azuresql_demo')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ds_azuresql')]",
+			"type": "Microsoft.DataFactory/factories/datasets",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"linkedServiceName": {
+					"referenceName": "ls_azuresql_demo",
+					"type": "LinkedServiceReference"
+				},
+				"parameters": {
+					"table_name": {
+						"type": "string"
+					}
+				},
+				"annotations": [],
+				"type": "AzureSqlTable",
+				"schema": [],
+				"typeProperties": {
+					"schema": "dbo",
+					"table": {
+						"value": "@dataset().table_name",
+						"type": "Expression"
+					}
+				}
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/ls_azuresql_demo')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ds_parquet')]",
+			"type": "Microsoft.DataFactory/factories/datasets",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"linkedServiceName": {
+					"referenceName": "ls_adls",
+					"type": "LinkedServiceReference"
+				},
+				"parameters": {
+					"FolderPath": {
+						"type": "string"
+					}
+				},
+				"annotations": [],
+				"type": "Parquet",
+				"typeProperties": {
+					"location": {
+						"type": "AzureBlobFSLocation",
+						"folderPath": {
+							"value": "@dataset().FolderPath",
+							"type": "Expression"
+						},
+						"fileSystem": "bronze"
+					},
+					"compressionCodec": "snappy"
+				},
+				"schema": []
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/ls_adls')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ls_adls')]",
+			"type": "Microsoft.DataFactory/factories/linkedServices",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"annotations": [],
+				"type": "AzureBlobFS",
+				"typeProperties": {
+					"url": "[parameters('ls_adls_properties_typeProperties_url')]"
+				}
+			},
+			"dependsOn": []
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ls_azuresql_demo')]",
+			"type": "Microsoft.DataFactory/factories/linkedServices",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"annotations": [],
+				"type": "AzureSqlDatabase",
+				"typeProperties": {
+					"server": "[parameters('ls_azuresql_demo_properties_typeProperties_server')]",
+					"database": "[parameters('ls_azuresql_demo_properties_typeProperties_database')]",
+					"encrypt": "mandatory",
+					"trustServerCertificate": false,
+					"authenticationType": "SQL",
+					"userName": "[parameters('ls_azuresql_demo_properties_typeProperties_userName')]",
+					"password": {
+						"type": "AzureKeyVaultSecret",
+						"store": {
+							"referenceName": "ls_kv_rcm",
+							"type": "LinkedServiceReference"
+						},
+						"secretName": "sql-password"
+					}
+				}
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/ls_kv_rcm')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ls_kv_rcm')]",
+			"type": "Microsoft.DataFactory/factories/linkedServices",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"annotations": [],
+				"type": "AzureKeyVault",
+				"typeProperties": {
+					"baseUrl": "[parameters('ls_kv_rcm_properties_typeProperties_baseUrl')]"
+				}
+			},
+			"dependsOn": []
+		}
+	]
+}

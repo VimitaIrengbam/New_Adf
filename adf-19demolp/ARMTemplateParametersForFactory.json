@@ -1,0 +1,24 @@
+{
+	"$schema": "https://schema.management.azure.com/schemas/2015-01-01/deploymentParameters.json#",
+	"contentVersion": "1.0.0.0",
+	"parameters": {
+		"factoryName": {
+			"value": "adf-19demolp"
+		},
+		"ls_adls_properties_typeProperties_url": {
+			"value": "https://storageaccount19demolp.dfs.core.windows.net/"
+		},
+		"ls_azuresql_demo_properties_typeProperties_server": {
+			"value": "dbserver-demolp.database.windows.net"
+		},
+		"ls_azuresql_demo_properties_typeProperties_database": {
+			"value": "sqldb-demolp"
+		},
+		"ls_azuresql_demo_properties_typeProperties_userName": {
+			"value": "demo-lp"
+		},
+		"ls_kv_rcm_properties_typeProperties_baseUrl": {
+			"value": "https://demolp-kv.vault.azure.net/"
+		}
+	}
+}
