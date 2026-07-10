@@ -1,0 +1,15 @@
+{
+	"name": "adf-19demolp",
+	"properties": {
+		"trustModeClaimForMi": {
+			"value": "Disabled",
+			"editable": true
+		}
+	},
+	"location": "centralindia",
+	"identity": {
+		"type": "SystemAssigned",
+		"principalId": "b9738979-3f65-4fd1-af5c-58364b4ec60a",
+		"tenantId": "2900f5fc-59b4-49e0-b118-ef913e521daa"
+	}
+}
