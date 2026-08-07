@@ -1,0 +1,15 @@
+{
+	"name": "adf-tomba",
+	"properties": {
+		"trustModeClaimForMi": {
+			"value": "Disabled",
+			"editable": true
+		}
+	},
+	"location": "centralindia",
+	"identity": {
+		"type": "SystemAssigned",
+		"principalId": "8cc2e2bc-969b-4d83-b903-26fab527eab7",
+		"tenantId": "6ba748be-73d5-4c29-8fa0-23a3032d580a"
+	}
+}
