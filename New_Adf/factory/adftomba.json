@@ -1,0 +1,16 @@
+{
+	"name": "adftomba",
+	"properties": {
+		"trustModeClaimForMi": {
+			"value": "Disabled",
+			"editable": true,
+			"isExplicitlySet": false
+		}
+	},
+	"location": "centralindia",
+	"identity": {
+		"type": "SystemAssigned",
+		"principalId": "724341fc-8bfb-4a3c-8e23-f48dbbb3a259",
+		"tenantId": "34e9bdf1-d30b-4a3f-8b8b-32cfa34c9f8c"
+	}
+}
